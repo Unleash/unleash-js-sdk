@@ -147,6 +147,8 @@ export class UnleashClient extends TinyEmitter {
     private url: URL;
     private clientKey: string;
     private etag = '';
+    private fetchRequestId = 0;
+    private lastAppliedFetchRequestId = 0;
     private metrics: Metrics;
     private metricRegistry: InMemoryMetricRegistry;
     public impactMetrics: MetricsAPI;
@@ -562,6 +564,7 @@ export class UnleashClient extends TinyEmitter {
 
     private async fetchToggles() {
         if (this.fetch) {
+            const requestId = ++this.fetchRequestId;
             // Check if abortController is already aborted before calling abort
             if (this.abortController && !this.abortController.signal.aborted) {
                 this.abortController.abort();
@@ -570,6 +573,8 @@ export class UnleashClient extends TinyEmitter {
             const signal = this.abortController
                 ? this.abortController.signal
                 : undefined;
+            const isSuperseded = () =>
+                signal?.aborted || requestId < this.lastAppliedFetchRequestId;
 
             try {
                 const isPOST = this.usePOSTrequests;
@@ -581,11 +586,14 @@ export class UnleashClient extends TinyEmitter {
                 const body = isPOST
                     ? JSON.stringify({ context: this.context })
                     : undefined;
+                const cachedEtag = this.etag;
+                const cachedToggles = this.toggles;
+                const headers = this.getHeaders();
 
                 const response = await this.fetch(url.toString(), {
                     method,
                     cache: 'no-cache',
-                    headers: this.getHeaders(),
+                    headers,
                     body,
                     signal,
                 });
@@ -595,9 +603,14 @@ export class UnleashClient extends TinyEmitter {
                 }
 
                 if (response.ok) {
+                    // Reading the body can still be aborted after the headers arrive.
+                    const { toggles } = await response.json();
+                    if (isSuperseded()) {
+                        return;
+                    }
+                    this.lastAppliedFetchRequestId = requestId;
                     this.etag = response.headers.get('ETag') || '';
-                    const data = await response.json();
-                    await this.storeToggles(data.toggles);
+                    await this.storeToggles(toggles);
 
                     if (this.sdkState !== 'healthy') {
                         this.sdkState = 'healthy';
@@ -608,6 +621,17 @@ export class UnleashClient extends TinyEmitter {
                     }
                     this.storeLastRefreshTimestamp();
                 } else if (response.status === 304) {
+                    if (isSuperseded()) {
+                        return;
+                    }
+                    if (cachedEtag && headers['if-none-match'] === cachedEtag) {
+                        this.lastAppliedFetchRequestId = requestId;
+                        // A 304 validates the snapshot sent with this request.
+                        if (this.etag !== cachedEtag) {
+                            this.etag = cachedEtag;
+                            await this.storeToggles(cachedToggles);
+                        }
+                    }
                     this.storeLastRefreshTimestamp();
                 } else {
                     console.error(
@@ -645,7 +669,9 @@ export class UnleashClient extends TinyEmitter {
                     this.lastError = e;
                 }
             } finally {
-                this.abortController = null;
+                if (requestId === this.fetchRequestId) {
+                    this.abortController = null;
+                }
             }
         }
     }
