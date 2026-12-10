@@ -15,7 +15,7 @@ This package is not tied to any framework, but can be used together most popular
 - [Unleash React SDK](https://docs.getunleash.io/reference/sdks/react)
 - [React](https://reactjs.org/)
 - [React Native](https://reactnative.dev/) 
-- [Angular JS](https://angularjs.org/)
+- [Angular](https://angular.dev/)
 - [Vue.js](https://vuejs.org/)
 - ...and probably your favorite! 
 
