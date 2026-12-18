@@ -661,3 +661,5 @@ export { type IStorageProvider, LocalStorageProvider, InMemoryStorageProvider };
 export type { IConfig, IContext, IMutableContext, IVariant, IToggle };
 
 export { EVENTS } from './events';
+
+export { FakeUnleashClient, type IFakeUnleashConfig } from './fake-client';
