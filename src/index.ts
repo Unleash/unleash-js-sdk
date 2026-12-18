@@ -100,6 +100,14 @@ const defaultVariant: IVariant = {
 const storeKey = 'repo';
 export const lastUpdateKey = 'repoLastUpdateTimestamp';
 
+// Polling backs off exponentially (2x, 4x, 8x, ...) on these statuses,
+// capped at this multiple of the configured refresh interval.
+const MAX_BACKOFF_MULTIPLIER = 10;
+const isBackoffStatus = (status: number): boolean =>
+    status === 404 || status === 429 || status >= 500;
+const isAuthErrorStatus = (status: number): boolean =>
+    status === 401 || status === 403;
+
 type SdkState = 'initializing' | 'healthy' | 'error';
 
 type LastUpdateTerms = {
@@ -164,6 +172,9 @@ export class UnleashClient extends TinyEmitter {
     private usePOSTrequests = false;
     private started = false;
     private stopCount = 0;
+    private pollingActive = false;
+    private consecutiveBackoffFailures = 0;
+    private pollingStoppedByAuthError = false;
     private sdkState: SdkState;
     private lastError: any;
     private experimental: IExperimentalConfig;
@@ -348,7 +359,11 @@ export class UnleashClient extends TinyEmitter {
     }
 
     public async updateToggles() {
-        if (this.timerRef || this.fetchedFromServer) {
+        if (
+            this.timerRef ||
+            this.fetchedFromServer ||
+            this.pollingStoppedByAuthError
+        ) {
             await this.fetchToggles();
         } else if (this.started) {
             await new Promise<void>((resolve) => {
@@ -440,26 +455,94 @@ export class UnleashClient extends TinyEmitter {
             );
             return;
         }
+        this.pollingStoppedByAuthError = false;
+        this.consecutiveBackoffFailures = 0;
         await this.ready;
         if (this.stopCount === stopCount) {
             this.metrics.start();
+            this.pollingActive = this.refreshInterval > 0;
         }
-        const interval = this.refreshInterval;
 
         await this.initialFetchToggles();
 
-        if (this.stopCount === stopCount && interval > 0 && !this.timerRef) {
-            this.timerRef = setInterval(() => this.fetchToggles(), interval);
+        // The initial fetch normally schedules the next poll itself (with
+        // backoff applied on failure). This covers paths that return
+        // without fetching, e.g. fresh bootstrap data.
+        if (
+            this.stopCount === stopCount &&
+            this.pollingActive &&
+            !this.timerRef
+        ) {
+            this.scheduleNextFetch(this.refreshInterval);
         }
     }
 
     public stop(): void {
         this.stopCount++;
+        this.pollingActive = false;
+        this.pollingStoppedByAuthError = false;
+        this.consecutiveBackoffFailures = 0;
+        this.clearPollTimer();
+        this.metrics.stop();
+    }
+
+    private clearPollTimer(): void {
         if (this.timerRef) {
-            clearInterval(this.timerRef);
+            clearTimeout(this.timerRef);
             this.timerRef = undefined;
         }
-        this.metrics.stop();
+    }
+
+    private scheduleNextFetch(delay: number): void {
+        this.clearPollTimer();
+        if (!this.pollingActive || delay <= 0) {
+            return;
+        }
+        const stopCount = this.stopCount;
+        this.timerRef = setTimeout(() => {
+            this.timerRef = undefined;
+            if (this.stopCount === stopCount && this.pollingActive) {
+                void this.fetchToggles();
+            }
+        }, delay);
+    }
+
+    private applyPollingOutcome(
+        outcome: 'success' | 'backoff' | 'auth-error' | 'error',
+        stopCount: number
+    ): void {
+        // Ignore outcomes from fetches that started before a stop/restart.
+        if (stopCount !== this.stopCount) {
+            return;
+        }
+        if (outcome === 'auth-error') {
+            // A bad client key will not fix itself: stop polling until the
+            // client is explicitly started again or a manual update
+            // succeeds.
+            this.pollingActive = false;
+            this.pollingStoppedByAuthError = true;
+            this.clearPollTimer();
+            return;
+        }
+        if (outcome === 'success') {
+            this.consecutiveBackoffFailures = 0;
+            if (this.pollingStoppedByAuthError) {
+                this.pollingStoppedByAuthError = false;
+                if (this.started && this.refreshInterval > 0) {
+                    this.pollingActive = true;
+                }
+            }
+        } else if (outcome === 'backoff') {
+            this.consecutiveBackoffFailures++;
+        }
+        const multiplier =
+            outcome === 'backoff'
+                ? Math.min(
+                      2 ** this.consecutiveBackoffFailures,
+                      MAX_BACKOFF_MULTIPLIER
+                  )
+                : 1;
+        this.scheduleNextFetch(this.refreshInterval * multiplier);
     }
 
     public isReady(): boolean {
@@ -562,6 +645,7 @@ export class UnleashClient extends TinyEmitter {
 
     private async fetchToggles() {
         if (this.fetch) {
+            const stopCount = this.stopCount;
             // Check if abortController is already aborted before calling abort
             if (this.abortController && !this.abortController.signal.aborted) {
                 this.abortController.abort();
@@ -607,12 +691,20 @@ export class UnleashClient extends TinyEmitter {
                         this.setReady();
                     }
                     this.storeLastRefreshTimestamp();
+                    this.applyPollingOutcome('success', stopCount);
                 } else if (response.status === 304) {
                     this.storeLastRefreshTimestamp();
+                    this.applyPollingOutcome('success', stopCount);
                 } else {
-                    console.error(
-                        'Unleash: Fetching feature toggles did not have an ok response'
-                    );
+                    if (isAuthErrorStatus(response.status)) {
+                        console.error(
+                            `Unleash: Fetching feature toggles failed with status ${response.status}. Stopping polling; please check your client key and URL.`
+                        );
+                    } else {
+                        console.error(
+                            'Unleash: Fetching feature toggles did not have an ok response'
+                        );
+                    }
                     this.sdkState = 'error';
                     this.emit(EVENTS.ERROR, {
                         type: 'HttpError',
@@ -623,6 +715,14 @@ export class UnleashClient extends TinyEmitter {
                         type: 'HttpError',
                         code: response.status,
                     };
+                    this.applyPollingOutcome(
+                        isAuthErrorStatus(response.status)
+                            ? 'auth-error'
+                            : isBackoffStatus(response.status)
+                              ? 'backoff'
+                              : 'error',
+                        stopCount
+                    );
                 }
             } catch (e) {
                 if (
@@ -643,6 +743,7 @@ export class UnleashClient extends TinyEmitter {
                         error: e,
                     });
                     this.lastError = e;
+                    this.applyPollingOutcome('error', stopCount);
                 }
             } finally {
                 this.abortController = null;
