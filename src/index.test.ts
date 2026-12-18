@@ -1706,8 +1706,8 @@ test('Should publish ready only when the first fetch was successful', async () =
         expect(readyCount).toEqual(1);
     });
 
-    jest.advanceTimersByTime(1001);
-    jest.advanceTimersByTime(1001);
+    await jest.advanceTimersByTimeAsync(1001);
+    await jest.advanceTimersByTimeAsync(1001);
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
 });

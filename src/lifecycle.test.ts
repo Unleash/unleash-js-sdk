@@ -294,7 +294,8 @@ test('keeps context updates pending until readiness after a failed initial fetch
     expect(requests).toHaveLength(1);
 
     online = true;
-    await jest.advanceTimersByTimeAsync(1000);
+    // A 503 backs polling off to twice the refresh interval.
+    await jest.advanceTimersByTimeAsync(2000);
     await updating;
     expect(client.isReady()).toBe(true);
     expect(updateFinished).toBe(true);
@@ -338,3 +339,106 @@ test('uses bootstrap readiness without waiting for startup to finish', async () 
     complete(response());
     await Promise.all([starting, updating]);
 });
+
+test.each([404, 429, 500, 503])(
+    'backs off polling after a %d response',
+    async (status) => {
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        const { client, requests } = createClient({
+            fetch: async () =>
+                new Response(JSON.stringify({ toggles: [] }), { status }),
+        });
+
+        await client.start();
+        expect(requests).toHaveLength(1);
+
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(requests).toHaveLength(1);
+
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(requests).toHaveLength(2);
+    }
+);
+
+test('increases backoff exponentially and resets it after a success', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const statuses = [503, 503, 200, 200];
+    const { client, requests } = createClient({
+        fetch: async () =>
+            new Response(JSON.stringify({ toggles: [] }), {
+                status: statuses.shift() ?? 200,
+            }),
+    });
+
+    await client.start();
+    expect(requests).toHaveLength(1);
+
+    // First failure: retry after 2x the 1s refresh interval.
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(requests).toHaveLength(2);
+
+    // Second consecutive failure: retry after 4x the refresh interval.
+    await jest.advanceTimersByTimeAsync(3999);
+    expect(requests).toHaveLength(2);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requests).toHaveLength(3);
+
+    // Success resets polling to the configured refresh interval.
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(requests).toHaveLength(4);
+});
+
+test('caps polling backoff at ten times the refresh interval', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { client, requests } = createClient({
+        fetch: async () =>
+            new Response(JSON.stringify({ toggles: [] }), { status: 429 }),
+    });
+
+    await client.start();
+    // Delays after consecutive failures: 2s, 4s, 8s, then capped at 10s.
+    await jest.advanceTimersByTimeAsync(2000);
+    await jest.advanceTimersByTimeAsync(4000);
+    await jest.advanceTimersByTimeAsync(8000);
+    expect(requests).toHaveLength(4);
+
+    await jest.advanceTimersByTimeAsync(9999);
+    expect(requests).toHaveLength(4);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(requests).toHaveLength(5);
+});
+
+test.each([401, 403])(
+    'stops polling and logs an error after a %d response',
+    async (status) => {
+        const consoleError = jest
+            .spyOn(console, 'error')
+            .mockImplementation(() => undefined);
+        let authorized = false;
+        const { client, requests } = createClient({
+            fetch: async () =>
+                new Response(JSON.stringify({ toggles: [] }), {
+                    status: authorized ? 200 : status,
+                }),
+        });
+        const errors: unknown[] = [];
+        client.on('error', (error: unknown) => errors.push(error));
+
+        await client.start();
+        expect(requests).toHaveLength(1);
+        expect(errors).toEqual([{ type: 'HttpError', code: status }]);
+        expect(consoleError).toHaveBeenCalledWith(
+            expect.stringContaining('Stopping polling')
+        );
+
+        await jest.advanceTimersByTimeAsync(60000);
+        expect(requests).toHaveLength(1);
+
+        // A manual update can still retry, and polling resumes on success.
+        authorized = true;
+        await client.updateToggles();
+        expect(requests).toHaveLength(2);
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(requests).toHaveLength(3);
+    }
+);
