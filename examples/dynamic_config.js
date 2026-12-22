@@ -32,10 +32,10 @@ console.log(
 );
 
 if (fetched.status === 'updated') {
-    await client.dynamicConfigs.activate(fetched);
+    await client.dynamicConfigs.apply(configName);
 }
 console.log(
-    'after activation:',
+    'after apply:',
     client.dynamicConfigs.getValue(configName, fallback)
 );
 console.log('status:', client.dynamicConfigs.getStatus(configName));
@@ -44,10 +44,10 @@ const again = await client.dynamicConfigs.fetch(configName);
 console.log('fetched again with the ETag:', again);
 
 await client.updateContext({ properties: { country: 'US' } });
-const activated = await client.dynamicConfigs.fetchAndActivate(configName);
+const refreshed = await client.dynamicConfigs.refresh(configName);
 console.log(
-    'fetched and activated for US:',
-    activated,
+    'refreshed for US:',
+    refreshed.status,
     client.dynamicConfigs.getValue(configName, fallback)
 );
 

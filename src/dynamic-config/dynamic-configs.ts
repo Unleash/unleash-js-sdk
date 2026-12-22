@@ -2,13 +2,13 @@ import type { IContext } from '..';
 import type IStorageProvider from '../storage-provider';
 import { urlWithContextAsQuery } from '../util';
 
-type ActiveDynamicConfig = {
+type AppliedDynamicConfig = {
     value: unknown;
     version?: number;
     etag: string;
 };
 
-export type FetchedDynamicConfig = ActiveDynamicConfig & {
+export type FetchedDynamicConfig = AppliedDynamicConfig & {
     name: string;
 };
 
@@ -35,7 +35,9 @@ export const dynamicConfigsStoreKey = 'dynamicConfigs';
 
 const CONFIG_VERSION_HEADER = 'Unleash-Dynamic-Config-Version';
 
-const isActiveDynamicConfig = (entry: unknown): entry is ActiveDynamicConfig =>
+const isAppliedDynamicConfig = (
+    entry: unknown
+): entry is AppliedDynamicConfig =>
     typeof entry === 'object' &&
     entry !== null &&
     'value' in entry &&
@@ -48,7 +50,8 @@ const isAbort = (error: unknown): boolean =>
     error.name === 'AbortError';
 
 export class DynamicConfigs {
-    private activated = new Map<string, ActiveDynamicConfig>();
+    private applied = new Map<string, AppliedDynamicConfig>();
+    private pending = new Map<string, AppliedDynamicConfig>();
     private fetchImpl: any;
     private url: URL;
     private headers: (etag?: string) => Record<string, string>;
@@ -92,8 +95,8 @@ export class DynamicConfigs {
                 ? Object.entries(stored)
                 : [];
         for (const [name, entry] of entries) {
-            if (!this.activated.has(name) && isActiveDynamicConfig(entry)) {
-                this.activated.set(name, entry);
+            if (!this.applied.has(name) && isAppliedDynamicConfig(entry)) {
+                this.applied.set(name, entry);
             }
         }
     }
@@ -104,6 +107,10 @@ export class DynamicConfigs {
     ): Promise<FetchDynamicConfigResult> {
         const result = await this.request(name, options);
         this.lastFetch.set(name, { at: Date.now(), status: result.status });
+        if (result.status === 'updated') {
+            const { value, version, etag } = result;
+            this.pending.set(name, { value, version, etag });
+        }
         return result;
     }
 
@@ -112,7 +119,7 @@ export class DynamicConfigs {
         { timeoutMillis = DEFAULT_TIMEOUT_MILLIS }: FetchDynamicConfigOptions
     ): Promise<FetchDynamicConfigResult> {
         const url = urlWithContextAsQuery(this.urlOf(name), this.context());
-        const etag = this.activated.get(name)?.etag;
+        const etag = this.applied.get(name)?.etag;
         this.inFlight.get(name)?.abort();
         const abortController = this.createAbortController();
         if (abortController) {
@@ -167,39 +174,39 @@ export class DynamicConfigs {
         }
     }
 
-    public async activate({
-        name,
-        value,
-        version,
-        etag,
-    }: FetchedDynamicConfig): Promise<void> {
-        this.activated.set(name, { value, version, etag });
-        await this.storage.save(
-            dynamicConfigsStoreKey,
-            Object.fromEntries(this.activated)
-        );
-    }
-
-    public async fetchAndActivate(
-        name: string,
-        options: FetchDynamicConfigOptions = {}
-    ): Promise<boolean> {
-        const fetched = await this.fetch(name, options);
-        if (fetched.status !== 'updated') {
+    public async apply(name: string): Promise<boolean> {
+        const fetched = this.pending.get(name);
+        if (!fetched) {
             return false;
         }
-        await this.activate(fetched);
+        this.pending.delete(name);
+        this.applied.set(name, fetched);
+        await this.storage.save(
+            dynamicConfigsStoreKey,
+            Object.fromEntries(this.applied)
+        );
         return true;
     }
 
+    public async refresh(
+        name: string,
+        options: FetchDynamicConfigOptions = {}
+    ): Promise<FetchDynamicConfigResult> {
+        const fetched = await this.fetch(name, options);
+        if (fetched.status === 'updated') {
+            await this.apply(name);
+        }
+        return fetched;
+    }
+
     public getValue<T>(name: string, fallback: T): T {
-        const active = this.activated.get(name);
-        return active ? (active.value as T) : fallback;
+        const applied = this.applied.get(name);
+        return applied ? (applied.value as T) : fallback;
     }
 
     public getStatus(name: string): DynamicConfigStatus {
         return {
-            version: this.activated.get(name)?.version,
+            version: this.applied.get(name)?.version,
             lastFetch: this.lastFetch.get(name),
         };
     }

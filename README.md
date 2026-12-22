@@ -300,31 +300,36 @@ If `bootstrapOverride` is `false` any local cached data will not be overridden u
 
 ## Dynamic configurations (spike)
 
-A dynamic configuration is a JSON document with a schema, versioned per environment and targetable with overrides, served by `GET /api/frontend/dynamic-configs/:name` resolved for the client's context. The SDK fetches one configuration at a time, and fetching and activating are separate steps, so a new value only becomes visible when the application says so.
+A dynamic configuration is a JSON document with a schema, versioned per environment and targetable with overrides, served by `GET /api/frontend/dynamic-configs/:name` resolved for the client's context. The SDK fetches one configuration at a time, on demand; nothing is fetched on an interval or on a context change.
 
 ```js
 const client = new UnleashClient({ url, clientKey, appName, context });
 await client.start();
 
-// whenever the application wants to check for a new value; the SDK never fetches on its own
-const fetched = await client.dynamicConfigs.fetch('llm-client', { timeoutMillis: 3000 });
+// get the latest value now, typically at start or on resume
+await client.dynamicConfigs.refresh('llm-client');
 // { status: 'updated', name, value, version, etag } | { status: 'unchanged' } | { status: 'failed' }
+
+// read the applied value; the fallback is returned until one is applied
+const { model } = client.dynamicConfigs.getValue('llm-client', { model: 'sonnet' });
+```
+
+When a value must not change under a running screen, fetch and apply separately:
+
+```js
+// fetch only; the applied value is untouched and the result can be inspected
+const fetched = await client.dynamicConfigs.fetch('llm-client', { timeoutMillis: 3000 });
 // the request is abandoned after 10 seconds by default; timeoutMillis: 0 waits as long as the platform allows
 
-// when the application is ready to switch, after inspecting the value if it wants to
+// when the application is ready to switch; applies what the last fetch brought back
 if (fetched.status === 'updated') {
-    await client.dynamicConfigs.activate(fetched);
+    await client.dynamicConfigs.apply('llm-client');
 }
 
-// or both at once
-await client.dynamicConfigs.fetchAndActivate('llm-client');
-
-// read the active value, the fallback is returned before any activation
-const { model } = client.dynamicConfigs.getValue('llm-client', { model: 'sonnet' });
 client.dynamicConfigs.getStatus('llm-client'); // { version, lastFetch: { at, status } } for debugging
 ```
 
-Activated values are kept in the storage provider and served on the next start before any request. An unchanged value costs a 304 with no body: the SDK sends the ETag of the activated value. Nothing is fetched on an interval or on a context change; the application decides when to spend a request.
+Applied values are kept in the storage provider and served on the next start before any request. An unchanged value costs a 304 with no body: the SDK sends the ETag of the applied value.
 
 ## Manage your own refresh mechanism
 

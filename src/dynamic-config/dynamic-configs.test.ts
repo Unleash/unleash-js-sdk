@@ -38,7 +38,7 @@ const llmClientResponse = (
 const noTogglesResponse = () =>
     fetchMock.mockResponseOnce(JSON.stringify({ toggles: [] }));
 
-// reads started before anything was activated and still in flight
+// reads started before anything was applied and still in flight
 const emptyStorageAnsweringLater = () => {
     let allowAnswers = () => {};
     const allowed = new Promise<void>((resolve) => {
@@ -54,23 +54,16 @@ const emptyStorageAnsweringLater = () => {
     return { storage, allowAnswers };
 };
 
-test('a fetched configuration is served only once it is activated', async () => {
+test('a fetched configuration is served only once it is applied', async () => {
     llmClientResponse();
     const client = newClient();
     const fallback = { model: 'sonnet' };
 
+    const nothingToApply = await client.dynamicConfigs.apply('llm-client');
     const fetched = await client.dynamicConfigs.fetch('llm-client');
-    const beforeActivation = client.dynamicConfigs.getValue(
-        'llm-client',
-        fallback
-    );
-    if (fetched.status === 'updated') {
-        await client.dynamicConfigs.activate(fetched);
-    }
-    const afterActivation = client.dynamicConfigs.getValue(
-        'llm-client',
-        fallback
-    );
+    const beforeApply = client.dynamicConfigs.getValue('llm-client', fallback);
+    const applied = await client.dynamicConfigs.apply('llm-client');
+    const afterApply = client.dynamicConfigs.getValue('llm-client', fallback);
 
     expect(fetched).toEqual({
         status: 'updated',
@@ -79,19 +72,21 @@ test('a fetched configuration is served only once it is activated', async () => 
         version: 3,
         etag: '"3:override-1"',
     });
-    expect(beforeActivation).toEqual({ model: 'sonnet' });
-    expect(afterActivation).toEqual({ model: 'haiku' });
+    expect(nothingToApply).toBe(false);
+    expect(beforeApply).toEqual({ model: 'sonnet' });
+    expect(applied).toBe(true);
+    expect(afterApply).toEqual({ model: 'haiku' });
     expect(client.dynamicConfigs.getStatus('llm-client').version).toBe(3);
     expect(getTypeSafeRequestUrl(fetchMock)).toBe(
         'http://localhost/api/frontend/dynamic-configs/llm-client?appName=web&environment=default&userId=alice&properties%5Bcountry%5D=DE'
     );
 });
 
-test('an unchanged configuration is confirmed with the ETag of the activated value and no body', async () => {
+test('an unchanged configuration is confirmed with the ETag of the applied value and no body', async () => {
     llmClientResponse();
     fetchMock.mockResponseOnce('', { status: 304 });
     const client = newClient();
-    await client.dynamicConfigs.fetchAndActivate('llm-client');
+    await client.dynamicConfigs.refresh('llm-client');
 
     const fetched = await client.dynamicConfigs.fetch('llm-client');
 
@@ -101,10 +96,10 @@ test('an unchanged configuration is confirmed with the ETag of the activated val
     });
 });
 
-test('activated configurations are served on the next start before any request', async () => {
+test('applied configurations are served on the next start before any request', async () => {
     llmClientResponse();
     const storage = new InMemoryStorageProvider();
-    await newClient(storage).dynamicConfigs.fetchAndActivate('llm-client');
+    await newClient(storage).dynamicConfigs.refresh('llm-client');
 
     noTogglesResponse();
     const restarted = newClient(storage);
@@ -120,12 +115,12 @@ test('activated configurations are served on the next start before any request',
     expect(configRequests).toHaveLength(1);
 });
 
-test('a configuration activated before the client is ready survives loading the stored ones', async () => {
+test('a configuration applied before the client is ready survives loading the stored ones', async () => {
     llmClientResponse();
     noTogglesResponse();
     const { storage, allowAnswers } = emptyStorageAnsweringLater();
     const client = newClient(storage);
-    await client.dynamicConfigs.fetchAndActivate('llm-client');
+    await client.dynamicConfigs.refresh('llm-client');
 
     allowAnswers();
     await client.start();
@@ -136,14 +131,14 @@ test('a configuration activated before the client is ready survives loading the 
     expect(value).toEqual({ model: 'haiku' });
 });
 
-test('a failed fetch keeps the activated value and is reported', async () => {
+test('a failed fetch keeps the applied value and is reported', async () => {
     llmClientResponse();
     fetchMock.mockResponseOnce('', { status: 404 });
     fetchMock.mockRejectOnce(new Error('offline'));
     const client = newClient();
     const errors: unknown[] = [];
     client.on('error', (error: unknown) => errors.push(error));
-    await client.dynamicConfigs.fetchAndActivate('llm-client');
+    await client.dynamicConfigs.refresh('llm-client');
 
     const notFound = await client.dynamicConfigs.fetch('llm-client');
     const before = Date.now();
