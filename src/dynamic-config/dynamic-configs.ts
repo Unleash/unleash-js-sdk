@@ -30,7 +30,7 @@ export type FetchDynamicConfigOptions = {
 
 export const dynamicConfigsStoreKey = 'dynamicConfigs';
 
-const CONFIG_VERSION_HEADER = 'Unleash-Config-Version';
+const CONFIG_VERSION_HEADER = 'Unleash-Dynamic-Config-Version';
 
 const isActiveDynamicConfig = (entry: unknown): entry is ActiveDynamicConfig =>
     typeof entry === 'object' &&

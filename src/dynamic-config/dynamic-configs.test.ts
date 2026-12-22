@@ -29,7 +29,7 @@ const llmClientResponse = (
     etag = '"3:override-1"'
 ) =>
     fetchMock.mockResponseOnce(JSON.stringify({ model }), {
-        headers: { 'Unleash-Config-Version': String(version), ETag: etag },
+        headers: { 'Unleash-Dynamic-Config-Version': String(version), ETag: etag },
     });
 
 const noTogglesResponse = () =>
