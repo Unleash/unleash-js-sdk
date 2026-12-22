@@ -145,8 +145,12 @@ test('a failed fetch keeps the applied value and is reported', async () => {
     const offline = await client.dynamicConfigs.fetch('llm-client');
     const { lastFetch } = client.dynamicConfigs.getStatus('llm-client');
 
-    expect(notFound).toEqual({ status: 'failed' });
-    expect(offline).toEqual({ status: 'failed' });
+    expect(notFound).toEqual({ status: 'failed', reason: 'http', code: 404 });
+    expect(offline).toEqual({
+        status: 'failed',
+        reason: 'network',
+        error: new Error('offline'),
+    });
     expect(lastFetch?.status).toBe('failed');
     expect(lastFetch?.at).toBeGreaterThanOrEqual(before);
     expect(lastFetch?.at).toBeLessThanOrEqual(Date.now());
@@ -174,7 +178,7 @@ test('a newer fetch of a configuration replaces the one still in flight', async 
     const first = client.dynamicConfigs.fetch('llm-client');
     const second = client.dynamicConfigs.fetch('llm-client');
 
-    expect(await first).toEqual({ status: 'failed' });
+    expect(await first).toEqual({ status: 'failed', reason: 'aborted' });
     expect((await second).status).toBe('updated');
     expect(abortSpy).toHaveBeenCalledTimes(1);
     expect(errors).toEqual([]);
@@ -199,7 +203,7 @@ test('a fetch that exceeds its timeout is abandoned and reported', async () => {
         timeoutMillis: 20,
     });
 
-    expect(fetched).toEqual({ status: 'failed' });
+    expect(fetched).toEqual({ status: 'failed', reason: 'timeout' });
     expect(errors).toEqual([
         { type: 'dynamic-config', name: 'llm-client', timeoutMillis: 20 },
     ]);

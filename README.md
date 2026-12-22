@@ -308,7 +308,9 @@ await client.start();
 
 // get the latest value now, typically at start or on resume
 await client.dynamicConfigs.refresh('llm-client');
-// { status: 'updated', name, value, version, etag } | { status: 'unchanged' } | { status: 'failed' }
+// { status: 'updated', name, value, version, etag } | { status: 'unchanged' }
+// | { status: 'failed', reason: 'http', code } | { status: 'failed', reason: 'network', error }
+// | { status: 'failed', reason: 'timeout' } | { status: 'failed', reason: 'aborted' }
 
 // read the applied value; the fallback is returned until one is applied
 const { model } = client.dynamicConfigs.getValue('llm-client', { model: 'sonnet' });

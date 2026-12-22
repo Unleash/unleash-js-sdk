@@ -15,7 +15,10 @@ export type FetchedDynamicConfig = AppliedDynamicConfig & {
 export type FetchDynamicConfigResult =
     | ({ status: 'updated' } & FetchedDynamicConfig)
     | { status: 'unchanged' }
-    | { status: 'failed' };
+    | { status: 'failed'; reason: 'http'; code: number }
+    | { status: 'failed'; reason: 'network'; error: unknown }
+    | { status: 'failed'; reason: 'timeout' }
+    | { status: 'failed'; reason: 'aborted' };
 
 export type DynamicConfigStatus = {
     version: number | undefined;
@@ -149,7 +152,11 @@ export class DynamicConfigs {
                     name,
                     code: response.status,
                 });
-                return { status: 'failed' };
+                return {
+                    status: 'failed',
+                    reason: 'http',
+                    code: response.status,
+                };
             }
             const versionHeader = response.headers.get(CONFIG_VERSION_HEADER);
             return {
@@ -162,10 +169,13 @@ export class DynamicConfigs {
         } catch (error) {
             if (timedOut) {
                 this.onError({ type: 'dynamic-config', name, timeoutMillis });
-            } else if (!isAbort(error)) {
-                this.onError({ type: 'dynamic-config', name, error });
+                return { status: 'failed', reason: 'timeout' };
             }
-            return { status: 'failed' };
+            if (isAbort(error)) {
+                return { status: 'failed', reason: 'aborted' };
+            }
+            this.onError({ type: 'dynamic-config', name, error });
+            return { status: 'failed', reason: 'network', error };
         } finally {
             clearTimeout(timer);
             if (this.inFlight.get(name) === abortController) {

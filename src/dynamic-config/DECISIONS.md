@@ -41,9 +41,13 @@ configurations are fetched one at a time by name.
 ## 5. Errors go to the client's error event, results to the caller
 
 `fetch` and `refresh` resolve to a result whose `status` is `updated`,
-`unchanged` or `failed`; only `updated` carries a value. `apply` resolves
-to whether there was a pending value to apply. A failed request is also
-reported on the client's `error` event with type `dynamic-config`, as flag
-fetches are. No new events. `getStatus(name)` tells which version is
+`unchanged` or `failed`; only `updated` carries a value. A failed result
+carries its `reason`: `http` with the status code, `network` with the
+thrown error, `timeout`, or `aborted` when a newer fetch of the name
+replaced it, so the application can decide what to do, such as stop asking
+for a name that does not exist or wait after a 429. `apply` resolves to
+whether there was a pending value to apply. A failed request other than an
+aborted one is also reported on the client's `error` event with type
+`dynamic-config`, as flag fetches are. No new events. `getStatus(name)` tells which version is
 applied and when the last fetch of the name finished and how, for
 debugging; `getValue` stays a plain typed read.
