@@ -24,8 +24,9 @@ calls `refresh` or `fetch` when it is ready to spend a request, typically
 at start or on resume. A context change is different: values are resolved
 for a context, so after `updateContext` the applied values belong to
 someone else. As it refetches flags, `updateContext` refreshes every
-applied configuration before it resolves, and drops pending values fetched
-for the old context. This is the moment the screen is expected to change,
+applied configuration before it resolves, drops pending values fetched
+for the old context, and discards a response that was requested for it
+and arrives later. This is the moment the screen is expected to change,
 so it does not undermine the split in decision 1. The ETag of the applied
 value encodes the version and the matched override, so when the new
 context lands on the same override the server answers 304 with no body.

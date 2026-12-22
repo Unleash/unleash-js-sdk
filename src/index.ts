@@ -697,4 +697,5 @@ export type {
     FetchDynamicConfigResult,
     FetchedDynamicConfig,
     DynamicConfigStatus,
+    AppliedDynamicConfigEvent,
 } from './dynamic-config/dynamic-configs';

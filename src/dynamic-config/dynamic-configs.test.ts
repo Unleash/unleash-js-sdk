@@ -236,11 +236,20 @@ test('a fetch that exceeds its timeout is abandoned and reported', async () => {
     ]);
 });
 
-test('a context change refreshes the applied configurations for the new context', async () => {
+test('a context change refreshes the applied configurations for the new context and drops the rest', async () => {
     llmClientResponse('haiku', 3, '"3:override-1"');
+    fetchMock.mockResponseOnce(JSON.stringify({ template: 'for alice' }));
+    fetchMock.mockResponseOnce(
+        () =>
+            new Promise((resolve) =>
+                setTimeout(() => resolve(JSON.stringify({ limit: 1 })), 50)
+            )
+    );
     llmClientResponse('sonnet', 3, '"3:default"');
     const client = newClient();
     await client.dynamicConfigs.refresh('llm-client');
+    await client.dynamicConfigs.fetch('prompt-template');
+    const inFlight = client.dynamicConfigs.fetch('rate-limit');
 
     await client.updateContext({
         userId: 'bob',
@@ -250,15 +259,19 @@ test('a context change refreshes the applied configurations for the new context'
         model: 'fallback',
     });
     const status = await client.dynamicConfigs.getStatus('llm-client');
+    const pendingForAlice =
+        await client.dynamicConfigs.apply('prompt-template');
 
     expect(value).toEqual({ model: 'sonnet' });
     expect(status.contextChanged).toBe(false);
-    expect(getTypeSafeRequestUrl(fetchMock, 1)).toBe(
+    expect(getTypeSafeRequestUrl(fetchMock, 3)).toBe(
         'http://localhost/api/frontend/dynamic-configs/llm-client?environment=default&appName=web&sessionId=session-1&userId=bob&properties%5Bcountry%5D=DE'
     );
-    expect(getTypeSafeRequest(fetchMock, 1).headers).toMatchObject({
+    expect(getTypeSafeRequest(fetchMock, 3).headers).toMatchObject({
         'if-none-match': '"3:override-1"',
     });
+    expect(pendingForAlice).toBe(false);
+    expect(await inFlight).toEqual({ status: 'failed', reason: 'aborted' });
 });
 
 test('a value kept after a failed refresh for a new context is marked as such', async () => {

@@ -135,7 +135,12 @@ export class DynamicConfigs {
     ): Promise<FetchDynamicConfigResult> {
         const context = this.context();
         const contextHash = await hashOfContext(context);
-        const result = await this.request(name, context, options);
+        const requested = await this.request(name, context, options);
+        const result: FetchDynamicConfigResult =
+            requested.status === 'updated' &&
+            (await hashOfContext(this.context())) !== contextHash
+                ? { status: 'failed', reason: 'aborted' }
+                : requested;
         this.lastFetch.set(name, { at: Date.now(), status: result.status });
         if (result.status === 'updated') {
             const { value, version, etag } = result;
@@ -172,6 +177,7 @@ export class DynamicConfigs {
 
     /** Called by the client when its context changes: pending values are for the old context, applied ones are refreshed for the new one. */
     public async refreshApplied(): Promise<void> {
+        this.inFlight.forEach((controller) => controller.abort());
         this.pending.clear();
         await Promise.all(
             Array.from(this.applied.keys()).map((name) => this.refresh(name))
