@@ -300,7 +300,7 @@ If `bootstrapOverride` is `false` any local cached data will not be overridden u
 
 ## Dynamic configurations (spike)
 
-A dynamic configuration is a JSON document with a schema, versioned per environment and targetable with overrides, served by `GET /api/frontend/dynamic-configs/:name` resolved for the client's context. The SDK fetches one configuration at a time, on demand; nothing is fetched on an interval or on a context change.
+A dynamic configuration is a JSON document with a schema, versioned per environment and targetable with overrides, served by `GET /api/frontend/dynamic-configs/:name` resolved for the client's context. The SDK fetches one configuration at a time, on demand; nothing is fetched on an interval.
 
 ```js
 const client = new UnleashClient({ url, clientKey, appName, context });
@@ -314,6 +314,9 @@ await client.dynamicConfigs.refresh('llm-client');
 
 // read the applied value; the fallback is returned until one is applied
 const { model } = client.dynamicConfigs.getValue('llm-client', { model: 'sonnet' });
+
+// observe applied values from elsewhere in the application, for example a React hook
+client.on('dynamicConfigApplied', ({ name, version }) => {});
 ```
 
 When a value must not change under a running screen, fetch and apply separately:
@@ -328,10 +331,10 @@ if (fetched.status === 'updated') {
     await client.dynamicConfigs.apply('llm-client');
 }
 
-client.dynamicConfigs.getStatus('llm-client'); // { version, lastFetch: { at, status } } for debugging
+await client.dynamicConfigs.getStatus('llm-client'); // { version, contextChanged, lastFetch: { at, status } } for debugging
 ```
 
-Applied values are kept in the storage provider and served on the next start before any request. An unchanged value costs a 304 with no body: the SDK sends the ETag of the applied value.
+Values are resolved for a context. `updateContext` refreshes the applied configurations for the new context, as it refetches flags, and a value applied under another context is not served after a restart. Applied values are otherwise kept in the storage provider and served on the next start before any request. An unchanged value costs a 304 with no body: the SDK sends the ETag of the applied value.
 
 ## Manage your own refresh mechanism
 

@@ -256,6 +256,8 @@ export class UnleashClient extends TinyEmitter {
                     etag,
                 }),
             onError: (error) => this.emit(EVENTS.ERROR, error),
+            onApplied: (applied) =>
+                this.emit(EVENTS.DYNAMIC_CONFIG_APPLIED, applied),
             createAbortController: () => this.createAbortController?.() ?? null,
         });
 
@@ -391,7 +393,7 @@ export class UnleashClient extends TinyEmitter {
         };
         this.context = { ...staticContext, ...context };
 
-        await this.updateToggles();
+        await this.updateForContext();
     }
 
     public getContext() {
@@ -406,7 +408,7 @@ export class UnleashClient extends TinyEmitter {
             this.context = { ...this.context, properties };
         }
 
-        await this.updateToggles();
+        await this.updateForContext();
     }
 
     public async removeContextField(field: string): Promise<void> {
@@ -416,7 +418,14 @@ export class UnleashClient extends TinyEmitter {
             delete this.context.properties[field];
         }
 
-        await this.updateToggles();
+        await this.updateForContext();
+    }
+
+    private async updateForContext(): Promise<void> {
+        await Promise.all([
+            this.updateToggles(),
+            this.dynamicConfigs.refreshApplied(),
+        ]);
     }
 
     private setReady() {

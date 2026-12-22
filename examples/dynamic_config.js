@@ -16,6 +16,9 @@ const fallback = { model: 'sonnet', maxTokens: 2000 };
 client.on('error', (error) => {
     console.error('Unleash client error:', error);
 });
+client.on('dynamicConfigApplied', (applied) => {
+    console.log('applied:', applied);
+});
 
 await client.start();
 
@@ -38,17 +41,13 @@ console.log(
     'after apply:',
     client.dynamicConfigs.getValue(configName, fallback)
 );
-console.log('status:', client.dynamicConfigs.getStatus(configName));
+console.log('status:', await client.dynamicConfigs.getStatus(configName));
 
 const again = await client.dynamicConfigs.fetch(configName);
 console.log('fetched again with the ETag:', again);
 
+// a context change refreshes the applied configurations for the new context
 await client.updateContext({ properties: { country: 'US' } });
-const refreshed = await client.dynamicConfigs.refresh(configName);
-console.log(
-    'refreshed for US:',
-    refreshed.status,
-    client.dynamicConfigs.getValue(configName, fallback)
-);
+console.log('for US:', client.dynamicConfigs.getValue(configName, fallback));
 
 client.stop();
