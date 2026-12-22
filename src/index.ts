@@ -14,6 +14,7 @@ import { uuidv4 } from './uuidv4';
 import { InMemoryMetricRegistry } from './impact-metrics/metric-types';
 import { MetricsAPI } from './impact-metrics/metric-api';
 import { EVENTS } from './events';
+import { DynamicConfigs } from './dynamic-config/dynamic-configs';
 
 const DEFINED_FIELDS = [
     'userId',
@@ -150,6 +151,7 @@ export class UnleashClient extends TinyEmitter {
     private metrics: Metrics;
     private metricRegistry: InMemoryMetricRegistry;
     public impactMetrics: MetricsAPI;
+    public dynamicConfigs: DynamicConfigs;
     private ready: Promise<void>;
     private fetch: any;
     private createAbortController?: () => AbortController | null;
@@ -238,6 +240,24 @@ export class UnleashClient extends TinyEmitter {
         }
 
         this.lastRefreshTimestamp = 0;
+
+        this.dynamicConfigs = new DynamicConfigs({
+            fetch,
+            url: this.url,
+            storage: this.storage,
+            context: () => this.context,
+            headers: (etag) =>
+                parseHeaders({
+                    clientKey: this.clientKey,
+                    connectionId: this.connectionId,
+                    appName: this.context.appName,
+                    customHeaders: this.customHeaders,
+                    headerName: this.headerName,
+                    etag,
+                }),
+            onError: (error) => this.emit(EVENTS.ERROR, error),
+            createAbortController: () => this.createAbortController?.() ?? null,
+        });
 
         this.ready = new Promise((resolve) => {
             this.init()
@@ -410,6 +430,7 @@ export class UnleashClient extends TinyEmitter {
 
         const storedToggles = (await this.storage.get(storeKey)) || [];
         this.lastRefreshTimestamp = await this.getLastRefreshTimestamp();
+        await this.dynamicConfigs.load();
 
         if (
             this.bootstrap &&
@@ -661,3 +682,10 @@ export { type IStorageProvider, LocalStorageProvider, InMemoryStorageProvider };
 export type { IConfig, IContext, IMutableContext, IVariant, IToggle };
 
 export { EVENTS } from './events';
+export type {
+    DynamicConfigs,
+    FetchDynamicConfigOptions,
+    FetchDynamicConfigResult,
+    FetchedDynamicConfig,
+    DynamicConfigStatus,
+} from './dynamic-config/dynamic-configs';

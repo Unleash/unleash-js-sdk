@@ -298,6 +298,34 @@ const unleash = new UnleashClient({
 If `bootstrapOverride` is `true` (by default), any local cached data will be overridden with the bootstrap specified.   
 If `bootstrapOverride` is `false` any local cached data will not be overridden unless the local cache is empty.
 
+## Dynamic configurations (spike)
+
+A dynamic configuration is a JSON document with a schema, versioned per environment and targetable with overrides, served by `GET /api/frontend/dynamic-configs/:name` resolved for the client's context. The SDK fetches one configuration at a time, and fetching and activating are separate steps, so a new value only becomes visible when the application says so.
+
+```js
+const client = new UnleashClient({ url, clientKey, appName, context });
+await client.start();
+
+// whenever the application wants to check for a new value; the SDK never fetches on its own
+const fetched = await client.dynamicConfigs.fetch('llm-client', { timeoutMillis: 3000 });
+// { status: 'updated', name, value, version, etag } | { status: 'unchanged' } | { status: 'failed' }
+// without timeoutMillis the request waits as long as the platform allows
+
+// when the application is ready to switch, after inspecting the value if it wants to
+if (fetched.status === 'updated') {
+    await client.dynamicConfigs.activate(fetched);
+}
+
+// or both at once
+await client.dynamicConfigs.fetchAndActivate('llm-client');
+
+// read the active value, the fallback is returned before any activation
+const { model } = client.dynamicConfigs.getValue('llm-client', { model: 'sonnet' });
+client.dynamicConfigs.getStatus('llm-client'); // { version, lastFetch: { at, status } } for debugging
+```
+
+Activated values are kept in the storage provider and served on the next start before any request. An unchanged value costs a 304 with no body: the SDK sends the ETag of the activated value. Nothing is fetched on an interval or on a context change; the application decides when to spend a request.
+
 ## Manage your own refresh mechanism
 
 You can opt out of the Unleash feature flag auto-refresh mechanism and metrics update by settings the `refreshInterval` and/or `metricsInterval` options to `0`. 

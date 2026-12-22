@@ -1,6 +1,7 @@
 ## Examples
 
 - [`simple_usage.js`](./simple_usage.js): Minimal end-to-end setup using `UnleashClient`.
+- [`dynamic_config.js`](./dynamic_config.js): Fetching, activating and reading a dynamic configuration (spike).
 - Additional examples are available in [unleash-sdk-examples](https://github.com/Unleash/unleash-sdk-examples/tree/main/JavaScript).
 
 ## Running local examples from this repo
