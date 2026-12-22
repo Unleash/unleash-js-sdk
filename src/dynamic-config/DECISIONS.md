@@ -9,10 +9,11 @@ the moment a change becomes visible, so a configuration never changes
 under a running screen, and can inspect the value before switching. The
 SDK keeps nothing aside between the two calls: each fetch owns its result.
 A newer fetch of a name aborts the one still in flight, as flag fetches do,
-and an aborted fetch fails quietly without an error event. A fetch takes an
-optional `timeoutMillis`, which aborts the request and is reported as a
-failure; there is no default, the call site knows how long its screen can
-wait.
+and an aborted fetch fails quietly without an error event. A fetch is abandoned
+after 10 seconds unless the call passes its own `timeoutMillis`, or 0 to
+wait as long as the platform allows; a timeout is reported as a failure.
+A frontend on a flaky connection must not hang on a request, and the
+call site knows how long its screen can wait.
 `fetchAndActivate(name)` does both for applications that do not care.
 
 ## 2. Nothing happens on its own

@@ -25,8 +25,11 @@ export type DynamicConfigStatus = {
 };
 
 export type FetchDynamicConfigOptions = {
+    /** Milliseconds before the request is abandoned; 0 waits as long as the platform allows. Default 10000. */
     timeoutMillis?: number;
 };
+
+const DEFAULT_TIMEOUT_MILLIS = 10_000;
 
 export const dynamicConfigsStoreKey = 'dynamicConfigs';
 
@@ -106,7 +109,7 @@ export class DynamicConfigs {
 
     private async request(
         name: string,
-        { timeoutMillis }: FetchDynamicConfigOptions
+        { timeoutMillis = DEFAULT_TIMEOUT_MILLIS }: FetchDynamicConfigOptions
     ): Promise<FetchDynamicConfigResult> {
         const url = urlWithContextAsQuery(this.urlOf(name), this.context());
         const etag = this.activated.get(name)?.etag;
@@ -117,7 +120,7 @@ export class DynamicConfigs {
         }
         let timedOut = false;
         const timer =
-            abortController && timeoutMillis !== undefined
+            abortController && timeoutMillis > 0
                 ? setTimeout(() => {
                       timedOut = true;
                       abortController.abort();

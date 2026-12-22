@@ -309,7 +309,7 @@ await client.start();
 // whenever the application wants to check for a new value; the SDK never fetches on its own
 const fetched = await client.dynamicConfigs.fetch('llm-client', { timeoutMillis: 3000 });
 // { status: 'updated', name, value, version, etag } | { status: 'unchanged' } | { status: 'failed' }
-// without timeoutMillis the request waits as long as the platform allows
+// the request is abandoned after 10 seconds by default; timeoutMillis: 0 waits as long as the platform allows
 
 // when the application is ready to switch, after inspecting the value if it wants to
 if (fetched.status === 'updated') {

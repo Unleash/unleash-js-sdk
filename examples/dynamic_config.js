@@ -24,9 +24,7 @@ console.log(
     client.dynamicConfigs.getValue(configName, fallback)
 );
 
-const fetched = await client.dynamicConfigs.fetch(configName, {
-    timeoutMillis: 3000,
-});
+const fetched = await client.dynamicConfigs.fetch(configName); // abandoned after 10 seconds by default
 console.log('fetched:', fetched);
 console.log(
     'still the fallback:',
