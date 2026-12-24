@@ -160,13 +160,18 @@ export default class Metrics {
         }
 
         try {
-            await this.fetch(url, {
+            const response = await this.fetch(url, {
                 cache: 'no-cache',
                 method: 'POST',
                 headers: this.getHeaders(),
                 body: JSON.stringify(payload),
                 keepalive: fireAndForget,
             });
+            if (!response.ok) {
+                throw new Error(
+                    `Unleash: metrics request failed with status ${response.status}`
+                );
+            }
             this.onSent(payload);
         } catch (e) {
             console.error('Unleash: unable to send feature metrics', e);

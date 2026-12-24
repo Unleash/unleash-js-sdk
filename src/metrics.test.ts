@@ -468,3 +468,33 @@ describe('Flush metrics on page hidden', () => {
         expect(pageHiddenBody.impactMetrics[0].samples[0].count).toEqual(0);
     });
 });
+
+test('should report an error and not mark metrics as sent when the response is not ok', async () => {
+    const onError = jest.fn();
+    const onSent = jest.fn();
+    const metrics = new Metrics({
+        onError,
+        onSent,
+        appName: 'test',
+        metricsInterval: 0,
+        disableMetrics: false,
+        url: 'http://localhost:3000',
+        clientKey: '123',
+        fetch: fetchMock,
+        headerName: 'Authorization',
+        metricsIntervalInitial: 0,
+        connectionId: '123',
+    });
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+    fetchMock.mockResponseOnce('', { status: 502 });
+
+    metrics.count('foo', true);
+    await metrics.sendMetrics();
+
+    expect(onSent).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0][0]).toEqual(
+        new Error('Unleash: metrics request failed with status 502')
+    );
+    consoleError.mockRestore();
+});
