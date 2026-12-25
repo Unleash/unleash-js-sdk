@@ -842,6 +842,138 @@ test('Should include etag in second request', async () => {
     });
 });
 
+test('Should keep the last applied etag when reading a response body is aborted', async () => {
+    const previousEtag = '"previous"';
+    const newEtag = '"new"';
+    let startReadingBody: () => void;
+    const readingBody = new Promise<void>((resolve) => {
+        startReadingBody = resolve;
+    });
+    const fetchToggles = jest
+        .fn()
+        .mockResolvedValueOnce(
+            new Response(JSON.stringify({ toggles: [] }), {
+                headers: { ETag: previousEtag },
+            })
+        )
+        .mockImplementationOnce(async (_url, { signal }: RequestInit) => ({
+            ok: true,
+            status: 200,
+            headers: new Headers({ ETag: newEtag }),
+            json: () =>
+                new Promise<never>((_resolve, reject) => {
+                    signal?.addEventListener(
+                        'abort',
+                        () => reject(new DOMException('Aborted', 'AbortError')),
+                        { once: true }
+                    );
+                    startReadingBody();
+                }),
+        }))
+        .mockImplementation(async (_url, { headers }) => {
+            if (headers['if-none-match'] === newEtag) {
+                return new Response(null, { status: 304 });
+            }
+            return new Response(JSON.stringify(data), {
+                headers: { ETag: newEtag },
+            });
+        });
+    const client = new UnleashClient({
+        url: 'http://localhost/test',
+        clientKey: '12',
+        appName: 'web',
+        refreshInterval: 0,
+        disableMetrics: true,
+        fetch: fetchToggles,
+    });
+
+    await client.start();
+    expect(client.isEnabled('simpleToggle')).toBe(false);
+
+    const interruptedUpdate = client.updateContext({ userId: '123' });
+    await readingBody;
+    await client.updateToggles();
+    await interruptedUpdate;
+    expect(fetchToggles.mock.calls[2][1].headers['if-none-match']).toBe(
+        previousEtag
+    );
+    expect(client.isEnabled('simpleToggle')).toBe(true);
+
+    await client.updateToggles();
+    expect(fetchToggles.mock.calls[3][1].headers['if-none-match']).toBe(
+        newEtag
+    );
+    expect(client.isEnabled('simpleToggle')).toBe(true);
+    client.stop();
+});
+
+test.each(['before', 'after'])(
+    'Should retain the snapshot validated by a 304 when an older request completes %s it',
+    async (order) => {
+        const cachedEtag = '"cached"';
+        let finishReading!: (body: typeof data) => void;
+        const pendingBody = new Promise<typeof data>((resolve) => {
+            finishReading = resolve;
+        });
+        let startReading: () => void;
+        const readingBody = new Promise<void>((resolve) => {
+            startReading = resolve;
+        });
+        let revalidate!: (response: Response) => void;
+        const revalidation = new Promise<Response>((resolve) => {
+            revalidate = resolve;
+        });
+        const fetchToggles = jest
+            .fn()
+            .mockResolvedValueOnce(
+                new Response(JSON.stringify({ toggles: [] }), {
+                    headers: { ETag: cachedEtag },
+                })
+            )
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                headers: new Headers({ ETag: '"enabled"' }),
+                json: () => {
+                    startReading();
+                    return pendingBody;
+                },
+            })
+            .mockReturnValueOnce(revalidation);
+        const client = new UnleashClient({
+            url: 'http://localhost/test',
+            clientKey: '12',
+            appName: 'web',
+            refreshInterval: 0,
+            disableMetrics: true,
+            createAbortController: () => null,
+            fetch: fetchToggles,
+        });
+        await client.start();
+
+        const older = client.updateToggles();
+        await readingBody;
+        const newer = client.updateToggles();
+        if (order === 'before') {
+            finishReading(data);
+            await older;
+            expect(client.isEnabled('simpleToggle')).toBe(true);
+        }
+        revalidate(new Response(null, { status: 304 }));
+        await newer;
+        if (order === 'after') {
+            finishReading(data);
+            await older;
+        }
+
+        expect(fetchToggles.mock.calls[2][1].headers['if-none-match']).toBe(
+            cachedEtag
+        );
+        expect(client.isEnabled('simpleToggle')).toBe(false);
+        client.stop();
+    }
+);
+
 test('Should add clientKey as Authorization header', async () => {
     fetchMock.mockResponses(
         [JSON.stringify(data), { status: 200 }],
