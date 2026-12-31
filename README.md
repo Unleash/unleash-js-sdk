@@ -298,6 +298,44 @@ const unleash = new UnleashClient({
 If `bootstrapOverride` is `true` (by default), any local cached data will be overridden with the bootstrap specified.   
 If `bootstrapOverride` is `false` any local cached data will not be overridden unless the local cache is empty.
 
+## Dynamic configurations (spike)
+
+A dynamic configuration is a JSON document with a schema, versioned per environment and targetable with overrides, served by `GET /api/frontend/dynamic-configs/:name` resolved for the client's context. The SDK fetches one configuration at a time, on demand; nothing is fetched on an interval.
+
+```js
+const client = new UnleashClient({ url, clientKey, appName, context });
+await client.start();
+
+// get the latest value now, typically at start or on resume
+await client.dynamicConfigs.refresh('llm-client');
+// { status: 'updated', name, value, version, etag } | { status: 'unchanged' }
+// | { status: 'failed', reason: 'http', code } | { status: 'failed', reason: 'network', error }
+// | { status: 'failed', reason: 'timeout' } | { status: 'failed', reason: 'aborted' }
+
+// read the applied value; the fallback is returned until one is applied
+const { model } = client.dynamicConfigs.getValue('llm-client', { model: 'sonnet' });
+
+// observe applied values from elsewhere in the application, for example a React hook
+client.on('dynamicConfigApplied', ({ name, version }) => {});
+```
+
+When a value must not change under a running screen, fetch and apply separately:
+
+```js
+// fetch only; the applied value is untouched and the result can be inspected
+const fetched = await client.dynamicConfigs.fetch('llm-client', { timeoutMillis: 3000 });
+// the request is abandoned after 10 seconds by default; timeoutMillis: 0 waits as long as the platform allows
+
+// when the application is ready to switch; applies what the last fetch brought back
+if (fetched.status === 'updated') {
+    await client.dynamicConfigs.apply('llm-client');
+}
+
+await client.dynamicConfigs.getStatus('llm-client'); // { version, contextChanged, lastFetch: { at, status } } for debugging
+```
+
+Values are resolved for a context. `updateContext` refreshes the applied configurations for the new context, as it refetches flags, and a value applied under another context is not served after a restart. Applied values are otherwise kept in the storage provider and served on the next start before any request. An unchanged value costs a 304 with no body: the SDK sends the ETag of the applied value.
+
 ## Manage your own refresh mechanism
 
 You can opt out of the Unleash feature flag auto-refresh mechanism and metrics update by settings the `refreshInterval` and/or `metricsInterval` options to `0`. 

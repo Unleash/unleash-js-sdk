@@ -7,4 +7,5 @@ export const EVENTS = {
     SENT: 'sent',
     RECOVERED: 'recovered',
     WARN: 'warn',
+    DYNAMIC_CONFIG_APPLIED: 'dynamicConfigApplied',
 };

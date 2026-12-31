@@ -14,6 +14,7 @@ import { uuidv4 } from './uuidv4';
 import { InMemoryMetricRegistry } from './impact-metrics/metric-types';
 import { MetricsAPI } from './impact-metrics/metric-api';
 import { EVENTS } from './events';
+import { DynamicConfigs } from './dynamic-config/dynamic-configs';
 
 const DEFINED_FIELDS = [
     'userId',
@@ -150,6 +151,7 @@ export class UnleashClient extends TinyEmitter {
     private metrics: Metrics;
     private metricRegistry: InMemoryMetricRegistry;
     public impactMetrics: MetricsAPI;
+    public dynamicConfigs: DynamicConfigs;
     private ready: Promise<void>;
     private fetch: any;
     private createAbortController?: () => AbortController | null;
@@ -238,6 +240,26 @@ export class UnleashClient extends TinyEmitter {
         }
 
         this.lastRefreshTimestamp = 0;
+
+        this.dynamicConfigs = new DynamicConfigs({
+            fetch,
+            url: this.url,
+            storage: this.storage,
+            context: () => this.context,
+            headers: (etag) =>
+                parseHeaders({
+                    clientKey: this.clientKey,
+                    connectionId: this.connectionId,
+                    appName: this.context.appName,
+                    customHeaders: this.customHeaders,
+                    headerName: this.headerName,
+                    etag,
+                }),
+            onError: (error) => this.emit(EVENTS.ERROR, error),
+            onApplied: (applied) =>
+                this.emit(EVENTS.DYNAMIC_CONFIG_APPLIED, applied),
+            createAbortController: () => this.createAbortController?.() ?? null,
+        });
 
         this.ready = new Promise((resolve) => {
             this.init()
@@ -371,7 +393,7 @@ export class UnleashClient extends TinyEmitter {
         };
         this.context = { ...staticContext, ...context };
 
-        await this.updateToggles();
+        await this.updateForContext();
     }
 
     public getContext() {
@@ -386,7 +408,7 @@ export class UnleashClient extends TinyEmitter {
             this.context = { ...this.context, properties };
         }
 
-        await this.updateToggles();
+        await this.updateForContext();
     }
 
     public async removeContextField(field: string): Promise<void> {
@@ -396,7 +418,14 @@ export class UnleashClient extends TinyEmitter {
             delete this.context.properties[field];
         }
 
-        await this.updateToggles();
+        await this.updateForContext();
+    }
+
+    private async updateForContext(): Promise<void> {
+        await Promise.all([
+            this.updateToggles(),
+            this.dynamicConfigs.refreshApplied(),
+        ]);
     }
 
     private setReady() {
@@ -410,6 +439,7 @@ export class UnleashClient extends TinyEmitter {
 
         const storedToggles = (await this.storage.get(storeKey)) || [];
         this.lastRefreshTimestamp = await this.getLastRefreshTimestamp();
+        await this.dynamicConfigs.load();
 
         if (
             this.bootstrap &&
@@ -661,3 +691,11 @@ export { type IStorageProvider, LocalStorageProvider, InMemoryStorageProvider };
 export type { IConfig, IContext, IMutableContext, IVariant, IToggle };
 
 export { EVENTS } from './events';
+export type {
+    DynamicConfigs,
+    FetchDynamicConfigOptions,
+    FetchDynamicConfigResult,
+    FetchedDynamicConfig,
+    DynamicConfigStatus,
+    AppliedDynamicConfigEvent,
+} from './dynamic-config/dynamic-configs';
