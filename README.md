@@ -298,6 +298,28 @@ const unleash = new UnleashClient({
 If `bootstrapOverride` is `true` (by default), any local cached data will be overridden with the bootstrap specified.   
 If `bootstrapOverride` is `false` any local cached data will not be overridden unless the local cache is empty.
 
+## Fake client for tests
+
+`FakeUnleashClient` is an in-memory fake that never talks to a server, so
+tests can set toggle states locally instead of hand-rolling a mock:
+
+```js
+import { FakeUnleashClient } from 'unleash-proxy-client';
+
+const unleash = new FakeUnleashClient({
+  toggles: { 'demoApp.step4': true },
+});
+
+unleash.isEnabled('demoApp.step4'); // true
+unleash.disable('demoApp.step4');
+unleash.isEnabled('demoApp.step4'); // false
+unleash.enable('anotherFlag');
+```
+
+It mirrors the `isEnabled`/`getVariant`/`getAllToggles`, context and
+`start`/`stop` surface of `UnleashClient` and emits the same `update` event
+whenever a toggle changes.
+
 ## Manage your own refresh mechanism
 
 You can opt out of the Unleash feature flag auto-refresh mechanism and metrics update by settings the `refreshInterval` and/or `metricsInterval` options to `0`. 
