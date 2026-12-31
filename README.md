@@ -141,6 +141,8 @@ The Unleash SDK takes the following options:
 | usePOSTrequests | no | `false` | Configures the client to use POST requests instead of GET when requesting enabled features. This is helpful when sensitive information (like user email, when used as a user ID) is passed in the context to avoid leaking it in the URL. NOTE: Post requests are not supported by the frontend api built into Unleash. |
 | experimental | no | `{}` | Enabling optional experimentation. `togglesStorageTTL` : How long (Time To Live), in seconds, the toggles in storage are considered valid and should not be fetched on start. If set to 0 will disable expiration checking and will be considered always expired.                 |
 
+If fetching toggles fails with a `404`, `429`, or `5xx` response, the SDK backs off polling exponentially (2x, 4x, 8x, ... the `refreshInterval`, capped at 10x) until a fetch succeeds. If it fails with `401` or `403`, the SDK logs an error and stops polling, as this usually means the client key or URL is wrong; polling resumes if the client is started again or a manual `updateToggles()` call succeeds.
+
 ### Listen for updates via the EventEmitter
 
 The client is also an event emitter. This means that your code can subscribe to updates from the client. 
